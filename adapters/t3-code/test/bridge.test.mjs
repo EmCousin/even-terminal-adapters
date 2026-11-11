@@ -10,6 +10,39 @@ test("CLI uses argument arrays and never a shell", async () => {
   await client.send("thread-id", "$(touch /tmp/should-not-exist)");
   assert.equal(received[1][3], "$(touch /tmp/should-not-exist)");
 });
+test("new session requests accept unset IDs and project paths without accepting invalid values", async t => {
+  const starts = [], sends = [];
+  const client = {
+    start: async (...args) => { starts.push(args); return { threadId: "new-id" }; },
+    read: async () => ({ thread: { status: "completed" }, messages: [] }),
+    send: async (...args) => { sends.push(args); },
+  };
+  const bridge = createBridge({ token: "test-token", client, log() {} });
+  const server = bridge.app.listen(0, "127.0.0.1"); await once(server, "listening");
+  t.after(() => { bridge.stop(); server.closeAllConnections(); server.close(); });
+  const request = body => fetch(`http://127.0.0.1:${server.address().port}/api/prompt`, {
+    method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" },
+    body: JSON.stringify({ text: "Start", ...body }),
+  });
+  for (const sessionId of [undefined, null, ""]) {
+    for (const cwd of [undefined, null, "", "/project"]) {
+      const response = await request({ sessionId, cwd });
+      assert.equal(response.status, 202);
+      assert.equal((await response.json()).sessionId, "new-id");
+      assert.deepEqual(starts.at(-1), ["Start", cwd || undefined]);
+    }
+  }
+  assert.equal(starts.length, 12);
+  assert.equal((await request({ sessionId: "existing-id" })).status, 202);
+  assert.deepEqual(sends, [["existing-id", "Start"]]);
+  for (const sessionId of [false, 0, {}, [], " ", "-invalid"]) {
+    assert.equal((await request({ sessionId })).status, 400);
+  }
+  for (const cwd of [false, 0, {}, [], "relative/path"]) {
+    assert.equal((await request({ sessionId: null, cwd })).status, 400);
+  }
+  assert.equal(starts.length, 12);
+});
 test("authenticated glasses routes, history, live delta, completion and fail-closed controls", async t => {
   let data = { thread: { threadId: "thread-id", status: "running", latestRunId: "r1" }, messages: [{ role: "assistant", runId: "r1", text: "Hello" }] };
   let sends = 0;

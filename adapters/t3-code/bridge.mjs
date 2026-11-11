@@ -76,12 +76,15 @@ export function createBridge({ token = process.env.BRIDGE_TOKEN, client = create
   app.post("/api/prompt", route(async (req, res) => {
     const { text, sessionId, cwd } = req.body ?? {};
     if (typeof text !== "string" || !text.trim()) return res.status(400).json({ error: "Missing text" });
-    if (sessionId !== undefined && !valid(sessionId)) return res.status(400).json({ error: "Invalid sessionId" });
-    if (cwd !== undefined && (typeof cwd !== "string" || !cwd.startsWith("/"))) return res.status(400).json({ error: "cwd must be an absolute project path" });
-    let id = sessionId;
+    // Even Terminal uses null or an empty string for a new session.
+    const newSession = sessionId == null || sessionId === "";
+    if (!newSession && !valid(sessionId)) return res.status(400).json({ error: "Invalid sessionId" });
+    const projectPath = cwd == null || cwd === "" ? undefined : cwd;
+    if (projectPath !== undefined && (typeof projectPath !== "string" || !projectPath.startsWith("/"))) return res.status(400).json({ error: "cwd must be an absolute project path" });
+    let id = newSession ? undefined : sessionId;
     if (id) { await snapshot(id); await client.send(id, text); }
     else {
-      const created = await client.start(text, cwd); id = created.threadId;
+      const created = await client.start(text, projectPath); id = created.threadId;
       if (!valid(id)) throw new Error("T3 returned no thread ID");
       watch(id).messages = []; // Include output produced before the first poll.
     }
